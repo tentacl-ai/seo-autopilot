@@ -101,129 +101,78 @@ class GSCDataSource(DataSource):
             end_date = datetime.utcnow().date()
             start_date = end_date - timedelta(days=days)
 
-            # GSC API Request
-            request = {
-                "startDate": start_date.isoformat(),
-                "endDate": end_date.isoformat(),
-                "dimensions": ["query", "page", "device", "country"],
-                "rowLimit": 25000,
-            }
+            # Je Sicht eine eigene Abfrage: Position und Summen rechnet Google fuer
+            # jede Dimension selbst. Aus Zeilen mit mehreren Dimensionen laesst sich
+            # das nicht nachrechnen, und anonymisierte Suchen fehlen dort ganz.
+            def zeilen(*dimensionen: str) -> List[Dict]:
+                request = {
+                    "startDate": start_date.isoformat(),
+                    "endDate": end_date.isoformat(),
+                    "rowLimit": 25000,
+                }
+                if dimensionen:
+                    request["dimensions"] = list(dimensionen)
+                response = (
+                    self.service.searchanalytics()
+                    .query(siteUrl=domain, body=request)
+                    .execute()
+                )
+                return response.get("rows", [])
 
-            response = (
-                self.service.searchanalytics()
-                .query(siteUrl=domain, body=request)
-                .execute()
+            return self._parse_analytics(
+                gesamt=zeilen(),
+                suchbegriffe=zeilen("query"),
+                seiten=zeilen("page"),
+                geraete=zeilen("device"),
+                laender=zeilen("country"),
             )
-
-            rows = response.get("rows", [])
-            return self._parse_analytics(rows)
 
         except Exception as e:
             logger.error(f"GSC pull_analytics failed for {domain}: {e}")
             raise DataSourceError(f"GSC API Error: {e}")
 
-    def _parse_analytics(self, rows: List[Dict]) -> SearchAnalytics:
-        """Parse GSC rows in SearchAnalytics structure"""
+    def _parse_analytics(
+        self,
+        gesamt: List[Dict],
+        suchbegriffe: List[Dict],
+        seiten: List[Dict],
+        geraete: List[Dict],
+        laender: List[Dict],
+    ) -> SearchAnalytics:
+        """Googles Antworten je Sicht in SearchAnalytics uebersetzen, ohne Nachrechnen."""
 
-        stats = {
-            "total_clicks": 0,
-            "total_impressions": 0,
-            "avg_position": 0,
-            "avg_ctr": 0,
-            "top_queries": [],
-            "top_pages": [],
-            "by_device": {},
-            "by_country": {},
-        }
+        def summen(row: Dict) -> Dict[str, int]:
+            return {
+                "clicks": int(row.get("clicks", 0)),
+                "impressions": int(row.get("impressions", 0)),
+            }
 
-        if not rows:
-            return SearchAnalytics(**stats)
+        def beste(eintraege: List[Dict]) -> List[Dict]:
+            return sorted(eintraege, key=lambda x: x["clicks"], reverse=True)[:10]
 
-        queries = {}
-        pages = {}
-        devices = {}
-        countries = {}
+        kopf = gesamt[0] if gesamt else {}
+        klicks = summen(kopf)["clicks"]
+        einblendungen = summen(kopf)["impressions"]
 
-        for row in rows:
-            clicks = row.get("clicks", 0)
-            impressions = row.get("impressions", 0)
-            position = row.get("position", 0)
-
-            stats["total_clicks"] += clicks
-            stats["total_impressions"] += impressions
-
-            # Top Queries
-            keys = row.get("keys", [None, None, None, None])
-            query = keys[0] if len(keys) > 0 else "unknown"
-
-            if query not in queries:
-                queries[query] = {
-                    "clicks": 0,
-                    "impressions": 0,
-                    "position": 0,
-                    "count": 0,
-                }
-            queries[query]["clicks"] += clicks
-            queries[query]["impressions"] += impressions
-            queries[query]["position"] += position
-            queries[query]["count"] += 1
-
-            # Top Pages
-            page = keys[1] if len(keys) > 1 else "unknown"
-            if page not in pages:
-                pages[page] = {"clicks": 0, "impressions": 0}
-            pages[page]["clicks"] += clicks
-            pages[page]["impressions"] += impressions
-
-            # By Device
-            device = keys[2] if len(keys) > 2 else "unknown"
-            if device not in devices:
-                devices[device] = {"clicks": 0, "impressions": 0}
-            devices[device]["clicks"] += clicks
-            devices[device]["impressions"] += impressions
-
-            # By Country
-            country = keys[3] if len(keys) > 3 else "unknown"
-            if country not in countries:
-                countries[country] = {"clicks": 0, "impressions": 0}
-            countries[country]["clicks"] += clicks
-            countries[country]["impressions"] += impressions
-
-        # Calculate averages
-        for query in queries:
-            if queries[query]["count"] > 0:
-                queries[query]["position"] = round(
-                    queries[query]["position"] / queries[query]["count"], 2
-                )
-            del queries[query]["count"]
-
-        # Top 10
-        stats["top_queries"] = sorted(
-            [{"query": q, **data} for q, data in queries.items()],
-            key=lambda x: x["clicks"],
-            reverse=True,
-        )[:10]
-
-        stats["top_pages"] = sorted(
-            [{"page": p, **data} for p, data in pages.items()],
-            key=lambda x: x["clicks"],
-            reverse=True,
-        )[:10]
-
-        stats["by_device"] = devices
-        stats["by_country"] = countries
-
-        if stats["total_impressions"] > 0:
-            stats["avg_ctr"] = round(
-                (stats["total_clicks"] / stats["total_impressions"]) * 100, 2
-            )
-
-        if rows:
-            stats["avg_position"] = round(
-                sum(r.get("position", 0) for r in rows) / len(rows), 2
-            )
-
-        return SearchAnalytics(**stats)
+        return SearchAnalytics(
+            total_clicks=klicks,
+            total_impressions=einblendungen,
+            avg_ctr=round(klicks / einblendungen * 100, 2) if einblendungen else 0,
+            avg_position=round(kopf.get("position", 0), 2),
+            top_queries=beste(
+                [
+                    {
+                        "query": r["keys"][0],
+                        **summen(r),
+                        "position": round(r.get("position", 0), 2),
+                    }
+                    for r in suchbegriffe
+                ]
+            ),
+            top_pages=beste([{"page": r["keys"][0], **summen(r)} for r in seiten]),
+            by_device={r["keys"][0]: summen(r) for r in geraete},
+            by_country={r["keys"][0]: summen(r) for r in laender},
+        )
 
     async def pull_url_window(
         self,
