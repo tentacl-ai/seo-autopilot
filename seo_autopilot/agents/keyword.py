@@ -27,6 +27,7 @@ LOW_CTR_THRESHOLD = 0.03  # 3%
 STRIKING_DISTANCE_MIN = 11  # Positions 11-20 = "Page 2"
 STRIKING_DISTANCE_MAX = 20
 MIN_IMPRESSIONS = 30  # ignore noise
+MAX_CHANCEN_JE_ART = 10
 
 # GA4: ab wann eine Seite als "Besucher springen sofort ab" gilt.
 # Erst ab einer Mindestzahl Sitzungen, sonst meldet eine Seite mit drei
@@ -102,8 +103,14 @@ class KeywordAgent(Agent):
                 return result
 
             keywords = analytics.top_queries
-            opportunities = self._find_opportunities(keywords)
-            striking_distance = self._find_striking_distance(keywords)
+            # Chancen stecken oft in Begriffen ohne Klick, also gerade ausserhalb der Top-Klicks.
+            alle = sorted(
+                analytics.alle_queries or keywords,
+                key=lambda k: k.get("impressions", 0),
+                reverse=True,
+            )
+            opportunities = self._find_opportunities(alle)[:MAX_CHANCEN_JE_ART]
+            striking_distance = self._find_striking_distance(alle)[:MAX_CHANCEN_JE_ART]
             high_bounce = self._find_high_bounce_pages(visitors)
 
             result.issues = opportunities + striking_distance + high_bounce
@@ -112,7 +119,7 @@ class KeywordAgent(Agent):
             result.metrics.update(
                 {
                     "gsc_available": True,
-                    "total_keywords": len(keywords),
+                    "total_keywords": len(alle),
                     "total_clicks": analytics.total_clicks,
                     "total_impressions": analytics.total_impressions,
                     "avg_ctr": analytics.avg_ctr,
@@ -128,7 +135,7 @@ class KeywordAgent(Agent):
 
             result.status = AgentStatus.COMPLETED
             result.log_output = (
-                f"Analyzed {len(keywords)} GSC keywords, "
+                f"Analyzed {len(alle)} GSC keywords, "
                 f"{len(opportunities)} CTR opportunities, "
                 f"{len(striking_distance)} striking-distance queries"
             )

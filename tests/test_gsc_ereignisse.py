@@ -49,7 +49,9 @@ def test_einstufen_nach_betreff():
     assert g.einstufen(MAIL_SCHEMA["betreff"], "") == ("probleme", g.WARNUNG)
     assert g.einstufen("Manuelle Maßnahme für example.com", "")[1] == g.KRITISCH
     assert (
-        g.einstufen("Traffic der Google-Suche für camping-beispiel.de überwachen", "")[1]
+        g.einstufen("Traffic der Google-Suche für camping-beispiel.de überwachen", "")[
+            1
+        ]
         == g.INFO
     )
     assert (
@@ -188,7 +190,9 @@ def test_meldung_info_wird_nicht_gesendet(capsys):
     }
     g.melden(con, [info, warn], PROJEKTE, trocken=True)
     aus = capsys.readouterr().out
-    assert "Neue Probleme" in aus and "Hallo" not in aus and "camping-beispiel.de" in aus
+    assert (
+        "Neue Probleme" in aus and "Hallo" not in aus and "camping-beispiel.de" in aus
+    )
 
 
 def test_mail_text_aus_html():
@@ -230,3 +234,159 @@ def test_waechter_meldet_stillstand():
     r3 = health.HealthReport(zeitpunkt=jetzt)
     health._pruefe_gsc_ereignisse(con, "kein eintrag", jetzt, r3)
     assert r3.befunde == []
+
+
+# ---------------------------------------------------------------------- Einbruch
+
+
+def zeilen(werte, ende=date(2026, 10, 31)):
+    from datetime import timedelta
+
+    return [
+        {
+            "keys": [(ende - timedelta(days=len(werte) - 1 - i)).isoformat()],
+            "clicks": k,
+            "impressions": k * 15,
+        }
+        for i, k in enumerate(werte)
+    ]
+
+
+HEUTE = date(2026, 11, 3)
+
+
+def test_ploetzlicher_einbruch_wird_erkannt_normale_tage_nicht():
+    normal = g.tagesreihe(zeilen([30, 32, 28, 35, 30, 31, 29, 33]), HEUTE)
+    assert g.einbruch_messen(normal, "klicks") is None
+    tief = g.tagesreihe(zeilen([30, 32, 28, 35, 30, 5, 4, 6]), HEUTE)
+    f = g.einbruch_messen(tief, "klicks")
+    assert f["jetzt"] == 5 and f["normal"] == 30
+
+
+def test_schleichender_rueckgang_ueber_die_woche_wird_erkannt():
+    werte = [40] * 7 + [30, 26, 24, 22, 20, 20, 20]
+    f = g.einbruch_messen(g.tagesreihe(zeilen(werte), HEUTE), "klicks")
+    assert f and f["tage"] == 7
+
+
+def test_wenig_verkehr_und_wenig_tage_alarmieren_nicht():
+    assert (
+        g.einbruch_messen(
+            g.tagesreihe(zeilen([2, 3, 2, 3, 2, 0, 0, 0]), HEUTE), "klicks"
+        )
+        is None
+    )
+    assert (
+        g.einbruch_messen(g.tagesreihe(zeilen([30, 30, 30, 0, 0, 0]), HEUTE), "klicks")
+        is None
+    )
+
+
+def test_fehlende_letzte_tage_sind_kein_absturz():
+    # Google zieht zwei Tage nach: am 03.11. darf der 02.11. noch fehlen.
+    reihe = g.tagesreihe(zeilen([30] * 8, ende=date(2026, 11, 1)), HEUTE)
+    assert reihe[-1]["tag"] == date(2026, 11, 1)
+    assert g.einbruch_messen(reihe, "klicks") is None
+
+
+def test_keine_zeilen_mehr_seit_tagen_ist_ein_absturz():
+    # Seit dem 26.10. keine Zeile: Google laesst Nulltage weg, das ist der schlimmste Fall.
+    reihe = g.tagesreihe(zeilen([30] * 10, ende=date(2026, 10, 26)), HEUTE)
+    assert reihe[-1]["tag"] == date(2026, 10, 30)
+    assert g.einbruch_messen(reihe, "klicks")["jetzt"] == 0
+
+
+def begriffe(*paare):
+    return [
+        {"keys": [f"b{i}"], "impressions": imp, "position": pos}
+        for i, (imp, pos) in enumerate(paare)
+    ]
+
+
+def test_position_vergleicht_dieselben_begriffe_nach_altem_gewicht():
+    basis = begriffe((100, 1.0), (50, 4.0), (20, 10.0), (5, 80.0))
+    jetzt = begriffe((5, 1.0), (2, 4.0), (1, 10.0))
+    p = g.position_vergleichen(jetzt, basis)
+    assert p["vorher"] == p["jetzt"] and p["begriffe"] == 3
+    assert g.position_verloren(p) is False
+    assert g.position_vergleichen(jetzt[:2], basis) is None
+
+
+def test_position_verloren_braucht_absolut_und_anteilig():
+    assert g.position_verloren({"vorher": 2.0, "jetzt": 6.0}) is True
+    assert g.position_verloren({"vorher": 2.0, "jetzt": 4.0}) is False
+    assert g.position_verloren({"vorher": 30.0, "jetzt": 34.0}) is False
+
+
+def test_saison_weniger_suchen_bei_stabilen_plaetzen_ist_nur_warnung():
+    tief = g.tagesreihe(zeilen([30, 32, 28, 35, 30, 2, 1, 2]), HEUTE)
+    stabil = {"vorher": 4.0, "jetzt": 4.2, "begriffe": 8}
+    e = g.einbruch_ereignisse("camping", tief, stabil, HEUTE)
+    assert [x["art"] for x in e] == ["einbruch"]
+    assert e[0]["schwere"] == g.WARNUNG and "Saison" in e[0]["details"]
+
+
+def test_absacken_ist_kritisch_und_sagt_das_auch():
+    tief = g.tagesreihe(zeilen([30, 32, 28, 35, 30, 2, 1, 2]), HEUTE)
+    schlecht = {"vorher": 4.0, "jetzt": 12.0, "begriffe": 8}
+    e = g.einbruch_ereignisse("camping", tief, schlecht, HEUTE)
+    assert {x["art"] for x in e} == {"position_verloren", "einbruch"}
+    assert all(x["schwere"] == g.KRITISCH for x in e)
+    assert "Saison" not in " ".join(x["details"] for x in e)
+
+
+def test_ohne_vergleichbare_plaetze_ist_starker_einbruch_kritisch():
+    tief = g.tagesreihe(zeilen([30, 32, 28, 35, 30, 2, 1, 2]), HEUTE)
+    e = g.einbruch_ereignisse("camping", tief, None, HEUTE)
+    assert e[0]["schwere"] == g.KRITISCH
+
+
+class FalscheSuche:
+    """Antwortet wie searchanalytics(); `fehler` statt Zahlen simuliert einen Ausfall."""
+
+    def __init__(self, tage, jetzt=(), basis=(), fehler=None):
+        self.tage, self.jetzt, self.basis, self.fehler = tage, jetzt, basis, fehler
+        self.koerper = None
+
+    def searchanalytics(self):
+        return self
+
+    def query(self, siteUrl, body):
+        self.koerper = body
+        return self
+
+    def execute(self):
+        if self.fehler:
+            raise self.fehler
+        if self.koerper["dimensions"] == ["date"]:
+            return {"rows": self.tage}
+        neu = self.koerper["endDate"] == self.tage[-1]["keys"][0]
+        return {"rows": list(self.jetzt if neu else self.basis)}
+
+
+def test_lauf_meldet_einmal_je_woche_mit_echtem_ablauf():
+    con = g.db_oeffnen(":memory:")
+    dienst = FalscheSuche(
+        zeilen([30, 32, 28, 35, 30, 2, 1, 2]),
+        jetzt=begriffe((5, 12.0), (2, 14.0), (1, 20.0)),
+        basis=begriffe((100, 2.0), (50, 4.0), (20, 9.0)),
+    )
+    e = g.einbruch_lauf(con, dienst, "camping", "sc-domain:x", HEUTE)
+    assert {x["art"] for x in e} == {"position_verloren", "einbruch"}
+    assert g.einbruch_lauf(con, dienst, "camping", "sc-domain:x", HEUTE) == []
+    naechste = g.einbruch_lauf(
+        con, dienst, "camping", "sc-domain:x", date(2026, 11, 10)
+    )
+    assert naechste
+
+
+def test_messfehler_wird_gemeldet_und_nie_als_null_gelesen():
+    con = g.db_oeffnen(":memory:")
+    dienst = FalscheSuche([], fehler=RuntimeError("HTTP 500"))
+    e = g.einbruch_lauf(con, dienst, "camping", "sc-domain:x", HEUTE)
+    assert [x["art"] for x in e] == ["einbruch_messfehler"]
+
+
+def test_noch_keine_daten_meldet_nichts():
+    con = g.db_oeffnen(":memory:")
+    assert g.einbruch_lauf(con, FalscheSuche([]), "c", "sc-domain:x", HEUTE) == []

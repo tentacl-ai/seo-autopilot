@@ -12,6 +12,10 @@ Indexierung) keine Schnittstelle. Darum zwei Quellen:
    - Sitemaps: Fehler, Warnungen, lange nicht abgeholt.
    - URL-Pruefung: Startseite plus taeglich wechselnde Adressen aus der Sitemap.
      Faellt eine Seite aus dem Index, ist das ein Ereignis.
+   - Einbruch: Klicks und Einblendungen fallen ploetzlich, oder die Positionen der
+     wichtigen Suchbegriffe werden schlechter. Die Positionen trennen Saison von
+     Absacken: Sucht im Winter niemand nach Camping, fallen die Klicks, die Plaetze
+     bleiben. Google liefert die Zahlen rund zwei Tage spaeter.
 
 Reaktionen, die nichts an der Website aendern, fuehrt der Autopilot selbst aus
 (Betriebsart ``autopilot``): Sitemap neu einreichen, IndexNow fuer Bing.
@@ -57,6 +61,19 @@ URL_PRUEFUNGEN_JE_TAG = 20
 SITEMAP_ALT_TAGE = 14
 NEU_EINREICHEN_SPERRE_TAGE = 7
 SCHEMA_SEITEN_MAX = 250
+
+EINBRUCH_VERLAUF_TAGE = 42
+EINBRUCH_BASIS_TAGE = 28
+EINBRUCH_BASIS_MIN_TAGE = 4
+EINBRUCH_KURZ_TAGE = 3
+EINBRUCH_KURZ_RUECKGANG = 0.6
+EINBRUCH_WOCHE_RUECKGANG = 0.4
+EINBRUCH_KRITISCH_RUECKGANG = 0.8
+EINBRUCH_MIN_JE_TAG = {"klicks": 5, "impressionen": 30}  # darunter nur Rauschen
+POSITION_MIN_IMPRESSIONEN = 10
+POSITION_MIN_BEGRIFFE = 3
+POSITION_VERLUST_PLAETZE = 3.0
+POSITION_VERLUST_ANTEIL = 1.3
 
 INFO, WARNUNG, KRITISCH = "info", "warnung", "kritisch"
 
@@ -607,6 +624,7 @@ def api_lauf(
         if ereignis_neu(con, e):
             neu.append(e)
     neu += index_lauf(con, dienst, pid, prop, projekt, holen, heute, ausfuehren)
+    neu += einbruch_lauf(con, dienst, pid, prop, heute)
     return neu
 
 
@@ -643,6 +661,224 @@ def index_lauf(
                 neu.append(e)
     con.commit()
     return neu
+
+
+# ---------------------------------------------------------------------- Einbruch
+
+
+def _abfrage(dienst, prop: str, start: date, ende: date, dimension: str) -> List[Dict]:
+    # dataState "all": die finalen Zahlen allein kaemen einen Tag spaeter.
+    antwort = (
+        dienst.searchanalytics()
+        .query(
+            siteUrl=prop,
+            body={
+                "startDate": start.isoformat(),
+                "endDate": ende.isoformat(),
+                "dimensions": [dimension],
+                "dataState": "all",
+                "rowLimit": 25000,
+            },
+        )
+        .execute()
+    )
+    return antwort.get("rows", [])
+
+
+def tagesreihe(zeilen: List[Dict], heute: date) -> List[Dict[str, Any]]:
+    """Tage ohne Zeile sind echte Nullen: Google laesst sie einfach weg.
+
+    Nur die letzten zwei Tage koennen noch fehlen, weil Google nachzieht. Sie zaehlen
+    erst als null, wenn auch aeltere Tage leer sind, sonst waere jeder Morgen ein
+    Absturz.
+    """
+    werte = {z["keys"][0]: z for z in zeilen}
+    if not werte:
+        return []
+    tag = date.fromisoformat(min(werte))
+    letzter = max(date.fromisoformat(max(werte)), heute - timedelta(days=4))
+    reihe = []
+    while tag <= letzter:
+        z = werte.get(tag.isoformat(), {})
+        reihe.append(
+            {
+                "tag": tag,
+                "klicks": z.get("clicks", 0),
+                "impressionen": z.get("impressions", 0),
+            }
+        )
+        tag += timedelta(days=1)
+    return reihe
+
+
+def _median(werte: List[float]) -> float:
+    s = sorted(werte)
+    m = len(s) // 2
+    return s[m] if len(s) % 2 else (s[m - 1] + s[m]) / 2
+
+
+def einbruch_messen(reihe: List[Dict[str, Any]], feld: str) -> Optional[Dict[str, Any]]:
+    """Ruecklauf gegenueber dem Normalwert, oder None, wenn nichts auffaellt."""
+    werte = [t[feld] for t in reihe]
+    kurz, basis = (
+        werte[-EINBRUCH_KURZ_TAGE:],
+        werte[:-EINBRUCH_KURZ_TAGE][-EINBRUCH_BASIS_TAGE:],
+    )
+    if len(basis) < EINBRUCH_BASIS_MIN_TAGE:
+        return None
+    normal = _median(basis)
+    if normal < EINBRUCH_MIN_JE_TAG[feld]:
+        return None
+    jetzt = sum(kurz) / len(kurz)
+    if jetzt <= normal * (1 - EINBRUCH_KURZ_RUECKGANG):
+        return {"feld": feld, "jetzt": jetzt, "normal": normal, "tage": len(kurz)}
+    if len(werte) >= 14:
+        woche, davor = sum(werte[-7:]) / 7, sum(werte[-14:-7]) / 7
+        if davor >= EINBRUCH_MIN_JE_TAG[feld] and woche <= davor * (
+            1 - EINBRUCH_WOCHE_RUECKGANG
+        ):
+            return {"feld": feld, "jetzt": woche, "normal": davor, "tage": 7}
+    return None
+
+
+def position_vergleichen(
+    jetzt: List[Dict], basis: List[Dict]
+) -> Optional[Dict[str, float]]:
+    """Dieselben Begriffe in beiden Zeitraeumen, gewichtet nach ihrem Gewicht vorher."""
+    alt = {
+        z["keys"][0]: z
+        for z in basis
+        if z.get("impressions", 0) >= POSITION_MIN_IMPRESSIONEN
+    }
+    neu = {z["keys"][0]: z for z in jetzt}
+    gemeinsam = [b for b in alt if b in neu]
+    if len(gemeinsam) < POSITION_MIN_BEGRIFFE:
+        return None
+    gewicht = sum(alt[b]["impressions"] for b in gemeinsam)
+    return {
+        "vorher": sum(alt[b]["position"] * alt[b]["impressions"] for b in gemeinsam)
+        / gewicht,
+        "jetzt": sum(neu[b]["position"] * alt[b]["impressions"] for b in gemeinsam)
+        / gewicht,
+        "begriffe": len(gemeinsam),
+    }
+
+
+def position_verloren(p: Optional[Dict[str, float]]) -> bool:
+    return bool(
+        p
+        and p["jetzt"] - p["vorher"] >= POSITION_VERLUST_PLAETZE
+        and p["jetzt"] >= p["vorher"] * POSITION_VERLUST_ANTEIL
+    )
+
+
+def _zahl(wert: float) -> str:
+    return f"{wert:.0f}" if wert >= 10 else f"{wert:.1f}".replace(".", ",")
+
+
+def einbruch_ereignisse(
+    pid: str,
+    reihe: List[Dict[str, Any]],
+    position: Optional[Dict[str, float]],
+    heute: date,
+) -> List[Dict[str, Any]]:
+    woche = "{}-{}".format(*heute.isocalendar()[:2])  # hoechstens einmal je Woche
+    neu = []
+    verloren = position_verloren(position)
+    stand = ""
+    if position:
+        stand = f"Plätze der wichtigen Suchbegriffe: {_zahl(position['vorher'])} → {_zahl(position['jetzt'])}."
+    if verloren:
+        neu.append(
+            {
+                "schluessel": schluessel("einbruch", pid, "position", woche),
+                "project_id": pid,
+                "quelle": "api",
+                "art": "position_verloren",
+                "schwere": KRITISCH,
+                "titel": "Die Seite sackt bei Google ab: wichtige Suchbegriffe stehen deutlich weiter hinten.",
+                "details": f"{stand} Verglichen: {position['begriffe']} Begriffe.",
+            }
+        )
+    funde = [
+        f for f in (einbruch_messen(reihe, x) for x in ("klicks", "impressionen")) if f
+    ]
+    if funde:
+        schwer = any(
+            f["jetzt"] <= f["normal"] * (1 - EINBRUCH_KRITISCH_RUECKGANG) for f in funde
+        )
+        schwere = KRITISCH if schwer and not (position and not verloren) else WARNUNG
+        namen = {"klicks": "Klicks", "impressionen": "Einblendungen"}
+        zeilen = [
+            f"{namen[f['feld']]}: {_zahl(f['jetzt'])} statt {_zahl(f['normal'])} pro Tag"
+            f" (−{1 - f['jetzt'] / f['normal']:.0%}, letzte {f['tage']} Tage)"
+            for f in funde
+        ]
+        if verloren:
+            einordnung = "Die Plätze sind ebenfalls schlechter."
+        elif position:
+            einordnung = (
+                f"{stand} Die Plätze halten, das spricht für weniger Suchen"
+                " (Saison) und gegen ein Absacken."
+            )
+        else:
+            einordnung = "Die Plätze lassen sich noch nicht vergleichen."
+        neu.append(
+            {
+                "schluessel": schluessel("einbruch", pid, "menge", schwere, woche),
+                "project_id": pid,
+                "quelle": "api",
+                "art": "einbruch",
+                "schwere": schwere,
+                "titel": "Deutlich weniger Besuche aus der Google-Suche.",
+                "details": "\n".join(zeilen + [einordnung]),
+            }
+        )
+    return neu
+
+
+def einbruch_lauf(
+    con, dienst, pid: str, prop: str, heute: date
+) -> List[Dict[str, Any]]:
+    """Ein Messfehler wird gemeldet und nie als Null gelesen: sonst Fehlalarm."""
+    try:
+        start = heute - timedelta(days=EINBRUCH_VERLAUF_TAGE)
+        reihe = tagesreihe(_abfrage(dienst, prop, start, heute, "date"), heute)
+        position = None
+        if len(reihe) >= EINBRUCH_KURZ_TAGE + EINBRUCH_BASIS_MIN_TAGE:
+            k = 7 if len(reihe) >= 14 else EINBRUCH_KURZ_TAGE
+            ende, mitte = reihe[-1]["tag"], reihe[-k]["tag"]
+            position = position_vergleichen(
+                _abfrage(dienst, prop, mitte, ende, "query"),
+                _abfrage(
+                    dienst,
+                    prop,
+                    max(reihe[0]["tag"], mitte - timedelta(days=21)),
+                    mitte - timedelta(days=1),
+                    "query",
+                ),
+            )
+        else:
+            logger.info(
+                f"[GSC-Ereignisse] {pid}: Einbruch-Pruefung wartet, erst {len(reihe)} Tage Daten"
+            )
+        ereignisse = einbruch_ereignisse(pid, reihe, position, heute)
+    except Exception as exc:
+        logger.warning(f"[GSC-Ereignisse] {pid}: Einbruch-Pruefung: {exc}")
+        ereignisse = [
+            {
+                "schluessel": schluessel(
+                    "einbruch", pid, "fehler", "{}-{}".format(*heute.isocalendar()[:2])
+                ),
+                "project_id": pid,
+                "quelle": "api",
+                "art": "einbruch_messfehler",
+                "schwere": WARNUNG,
+                "titel": "Einbruch-Prüfung konnte nicht messen, die Zahlen fehlen heute.",
+                "details": str(exc)[:160],
+            }
+        ]
+    return [e for e in ereignisse if ereignis_neu(con, e)]
 
 
 def zugang_ereignis(pid: str, projekt: Dict[str, Any], fehler: str) -> Dict[str, Any]:

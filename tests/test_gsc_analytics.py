@@ -90,6 +90,24 @@ async def test_markenbegriff_auf_platz_eins_loest_keine_striking_distance_aus():
 
 
 @pytest.mark.asyncio
+async def test_chance_ohne_klicks_ausserhalb_der_top_klicks_wird_gefunden():
+    begriffe = [
+        {"keys": [f"marke {i}"], "clicks": 50.0 - i, "impressions": 60.0, "position": 1.2}
+        for i in range(12)
+    ] + [
+        {"keys": ["camping bodensee"], "clicks": 0.0, "impressions": 184.0, "position": 11.6}
+    ]
+    daten = await _quelle(_Dienst({**GOOGLE, ("query",): begriffe})).pull_analytics(
+        "sc-domain:example.com"
+    )
+
+    assert len(daten.top_queries) == 10
+    assert "camping bodensee" not in {k["query"] for k in daten.top_queries}
+    funde = KeywordAgent._find_striking_distance(None, daten.alle_queries)
+    assert [f["keyword"] for f in funde] == ["camping bodensee"]
+
+
+@pytest.mark.asyncio
 async def test_summen_enthalten_anonymisierte_suchen():
     daten = await _quelle(_Dienst(GOOGLE)).pull_analytics("sc-domain:example.com")
 

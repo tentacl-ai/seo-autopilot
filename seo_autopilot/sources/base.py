@@ -6,7 +6,7 @@ All sources (GSC, Ahrefs, Semrush, Lighthouse) inherit from this.
 
 from abc import ABC, abstractmethod
 from typing import Dict, Any, List, Optional
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 
 @dataclass
@@ -21,6 +21,8 @@ class SearchAnalytics:
     top_pages: List[Dict[str, Any]]
     by_device: Dict[str, Dict[str, int]]
     by_country: Dict[str, Dict[str, int]]
+    # Alle Suchbegriffe; top_queries sind nur die zehn mit den meisten Klicks.
+    alle_queries: List[Dict[str, Any]] = field(default_factory=list)
 
 
 class DataSource(ABC):

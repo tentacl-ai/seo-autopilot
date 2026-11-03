@@ -150,6 +150,14 @@ class GSCDataSource(DataSource):
         def beste(eintraege: List[Dict]) -> List[Dict]:
             return sorted(eintraege, key=lambda x: x["clicks"], reverse=True)[:10]
 
+        alle = [
+            {
+                "query": r["keys"][0],
+                **summen(r),
+                "position": round(r.get("position", 0), 2),
+            }
+            for r in suchbegriffe
+        ]
         kopf = gesamt[0] if gesamt else {}
         klicks = summen(kopf)["clicks"]
         einblendungen = summen(kopf)["impressions"]
@@ -159,16 +167,8 @@ class GSCDataSource(DataSource):
             total_impressions=einblendungen,
             avg_ctr=round(klicks / einblendungen * 100, 2) if einblendungen else 0,
             avg_position=round(kopf.get("position", 0), 2),
-            top_queries=beste(
-                [
-                    {
-                        "query": r["keys"][0],
-                        **summen(r),
-                        "position": round(r.get("position", 0), 2),
-                    }
-                    for r in suchbegriffe
-                ]
-            ),
+            top_queries=beste(alle),
+            alle_queries=alle,
             top_pages=beste([{"page": r["keys"][0], **summen(r)} for r in seiten]),
             by_device={r["keys"][0]: summen(r) for r in geraete},
             by_country={r["keys"][0]: summen(r) for r in laender},
