@@ -50,6 +50,15 @@ KI_CRAWLER: List[Tuple[str, str, str]] = [
 
 SICHTBARKEITS_ZWECKE = {SUCHE, NUTZER}
 
+# Nutzungssignale sind keine Crawler, sondern Tokens im User-agent-Feld, die alle
+# beteiligten Anbieter auswerten. ``__usage_ai-training``: gemeinsames Signal von
+# Google, OpenAI, Microsoft und Anthropic (angekuendigt 30.10.2026). Es lehnt NUR
+# das Modelltraining ab, die KI-Suche bleibt erlaubt -> Zweck ``training``.
+# Zaehlt nur mit eigener Gruppe: ``User-agent: *`` sperrt Crawler, setzt aber kein Signal.
+NUTZUNGS_SIGNALE: List[Tuple[str, str, str]] = [
+    ("__usage_ai-training", "Google, OpenAI, Microsoft, Anthropic", TRAINING),
+]
+
 # RFC 9309: Zeilen enden nur an CR/LF, nicht an Unicode-Trennern wie U+2028
 _ZEILENENDE = re.compile(r"\r\n|\r|\n")
 
@@ -129,7 +138,8 @@ def gesperrte_ki_crawler(robots_txt: str) -> Dict[str, List[str]]:
 
     Rueckgabe:
       ``sichtbarkeit``: Such-/Nutzer-Crawler mit eigener Sperre -> Fehler
-      ``training``: Trainings-/Steuer-Token mit eigener Sperre -> Hinweis
+      ``training``: Trainings-/Steuer-Token mit eigener Sperre und gesetzte
+                    Nutzungssignale (``__usage_ai-training``) -> Hinweis
       ``ueber_stern``: nur ueber ``User-agent: *`` gesperrt (Ursache ist die
                        Sternsperre, die ``wildcard_disallow`` schon meldet)
     """
@@ -151,4 +161,8 @@ def gesperrte_ki_crawler(robots_txt: str) -> Dict[str, List[str]]:
             ergebnis["sichtbarkeit"].append(token)
         else:
             ergebnis["training"].append(token)
+    for token, _anbieter, zweck in NUTZUNGS_SIGNALE:
+        quelle, regeln = regeln_fuer(gruppen, token)
+        if quelle == "eigen" and not erlaubt(regeln, "/"):
+            ergebnis[zweck].append(token)
     return ergebnis

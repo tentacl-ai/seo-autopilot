@@ -47,6 +47,7 @@ from urllib.parse import urlparse
 
 import httpx
 
+from . import klick_spitzen
 from .ausfuehrung import BETRIEBSART_AUTOPILOT, betriebsart_von
 
 logger = logging.getLogger(__name__)
@@ -837,6 +838,41 @@ def einbruch_ereignisse(
     return neu
 
 
+def bot_spitzen_ereignisse(
+    pid: str, spitzen: List[Dict[str, Any]]
+) -> List[Dict[str, Any]]:
+    """Bot-Klickspitzen getrennt ausweisen, statt sie als Wachstum zu zaehlen."""
+    if not spitzen:
+        return []
+    tage = klick_spitzen.tage_text(spitzen)
+    zeilen = [
+        f"{s['tag']:%d.%m.}: {s['klicks']} Klicks statt üblich {_zahl(s['normal'])}, "
+        f"Einblendungen {s['impressionen']} (üblich {_zahl(s['normal_impressionen'])})"
+        for s in spitzen
+    ]
+    return [
+        {
+            "schluessel": schluessel(
+                "bot_spitze", pid, *(s["tag"].isoformat() for s in spitzen)
+            ),
+            "project_id": pid,
+            "quelle": "api",
+            "art": "bot_spitze",
+            "schwere": INFO,
+            "titel": "Klick-Spitze in der Search Console, vermutlich Bot-Verkehr, kein Wachstum.",
+            "details": "\n".join(
+                zeilen
+                + [
+                    f"Rund {klick_spitzen.ueberschuss(spitzen)} Klicks an {tage} "
+                    "zählen nicht als Wachstum und sind aus dem Wochenvergleich "
+                    "herausgerechnet. Einblendungen bleiben flach, das passt nicht "
+                    "zu echten Besuchern."
+                ]
+            ),
+        }
+    ]
+
+
 def einbruch_lauf(
     con, dienst, pid: str, prop: str, heute: date
 ) -> List[Dict[str, Any]]:
@@ -862,7 +898,12 @@ def einbruch_lauf(
             logger.info(
                 f"[GSC-Ereignisse] {pid}: Einbruch-Pruefung wartet, erst {len(reihe)} Tage Daten"
             )
-        ereignisse = einbruch_ereignisse(pid, reihe, position, heute)
+        # Bot-Spitzen (ab 31.10.2026) nicht als Wachstum werten: sonst gilt die
+        # Woche danach faelschlich als Einbruch und die Woche selbst als Plus.
+        spitzen = klick_spitzen.spitzen_finden(reihe)
+        ereignisse = einbruch_ereignisse(
+            pid, klick_spitzen.bereinigen(reihe, spitzen), position, heute
+        ) + bot_spitzen_ereignisse(pid, spitzen)
     except Exception as exc:
         logger.warning(f"[GSC-Ereignisse] {pid}: Einbruch-Pruefung: {exc}")
         ereignisse = [

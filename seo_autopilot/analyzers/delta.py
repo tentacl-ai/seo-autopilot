@@ -252,6 +252,8 @@ def _compare_cwv(current: Dict, previous: Dict) -> Dict[str, Any]:
         ("lighthouse_performance", "Performance Score"),
         ("lighthouse_seo", "SEO Score"),
     ]
+    v_alt, v_neu = previous.get("lighthouse_version"), current.get("lighthouse_version")
+    versionswechsel = bool(v_alt and v_neu and v_alt != v_neu)
     for key, label in psi_keys:
         curr_val = current.get(key)
         prev_val = previous.get(key)
@@ -261,6 +263,13 @@ def _compare_cwv(current: Dict, previous: Dict) -> Dict[str, Any]:
                 "previous": prev_val,
                 "delta": curr_val - prev_val,
             }
+            if versionswechsel:
+                # Sprung nach Lighthouse-Wechsel = Messaenderung, keine Verbesserung
+                changes[label]["messaenderung"] = True
+                changes[label]["lighthouse_version"] = {
+                    "previous": v_alt,
+                    "current": v_neu,
+                }
 
     # GEO Score
     curr_geo = current.get("geo_avg_score")

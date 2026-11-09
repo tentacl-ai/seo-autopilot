@@ -112,3 +112,35 @@ class TestPageSpeedResult:
         desktop = PageSpeedResult(url="https://example.com", strategy="desktop")
         assert mobile.strategy == "mobile"
         assert desktop.strategy == "desktop"
+
+
+class TestLighthouseVersion:
+    def test_version_wird_aus_der_antwort_gelesen(self, monkeypatch):
+        import asyncio
+
+        import httpx
+
+        from seo_autopilot.sources import pagespeed as ps
+
+        antwort = {
+            "lighthouseResult": {
+                "lighthouseVersion": "13.0.0",
+                "categories": {"performance": {"score": 0.9}},
+                "audits": {},
+            }
+        }
+
+        def handler(request):
+            return httpx.Response(200, json=antwort)
+
+        echt = httpx.AsyncClient
+
+        def client(*a, **k):
+            k["transport"] = httpx.MockTransport(handler)
+            return echt(*a, **k)
+
+        monkeypatch.setattr(ps.httpx, "AsyncClient", client)
+        result = asyncio.run(ps.fetch_pagespeed("https://example.com", api_key="x"))
+        assert result.error is None
+        assert result.lighthouse_version == "13.0.0"
+        assert result.to_dict()["lighthouse_version"] == "13.0.0"

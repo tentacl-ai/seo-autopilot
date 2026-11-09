@@ -88,6 +88,12 @@ async def persist_audit(ctx: AuditContext) -> str:
                     # GA4 wurde bis 18.09.2026 berechnet, aber nie gespeichert
                     **{k: v for k, v in kw_metrics.items() if k.startswith("ga4_")},
                     "pagespeed_status": analyzer_metrics.get("pagespeed_status"),
+                    # Ohne Version ist ein Sprung der Laborwerte nicht deutbar
+                    "lighthouse_version": analyzer_metrics.get("lighthouse_version"),
+                    "lighthouse_performance": analyzer_metrics.get(
+                        "lighthouse_performance"
+                    ),
+                    "lighthouse_seo": analyzer_metrics.get("lighthouse_seo"),
                 }
             ),
             log_output="\n".join(

@@ -54,6 +54,8 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
+from . import klick_spitzen
+
 logger = logging.getLogger(__name__)
 
 TABELLE = "gsc_historie"
@@ -260,6 +262,7 @@ def _speichere_monat(
     gesamt: Dict[str, Any],
     begriffe: List[Dict[str, Any]],
     seiten: List[Dict[str, Any]],
+    bot_spitzen: Optional[List[Dict[str, Any]]] = None,
 ) -> int:
     """Einen kompletten Monat ablegen. Ersetzt einen bereits vorhandenen Stand."""
     jetzt = datetime.now(timezone.utc).isoformat()
@@ -287,6 +290,11 @@ def _speichere_monat(
     for zeile in seiten[:TOP_SEITEN]:
         schluessel = (zeile.get("keys") or [""])[0]
         saetze.append(satz("seite", str(schluessel), zeile))
+    # Bot-Klickspitzen nur kennzeichnen: Klicks = Ueberschuss ueber dem Normalwert
+    for s in bot_spitzen or []:
+        saetze.append(
+            satz("bot_spitze", s["tag"].isoformat(), {"clicks": s["ueberschuss"]})
+        )
 
     try:
         with _verbinde(db_pfad) as conn:
@@ -400,6 +408,7 @@ async def importiere(
             continue
 
         gesamt = gesamt_zeilen[0] if gesamt_zeilen else {}
+        spitzen = await _bot_spitzen_holen(quelle, property_url, von, bis)
         zeilen = _speichere_monat(
             db_pfad,
             project_id,
@@ -409,6 +418,7 @@ async def importiere(
             gesamt=gesamt,
             begriffe=begriffe,
             seiten=seiten,
+            bot_spitzen=spitzen,
         )
         if zeilen:
             ergebnis.monate_geholt += 1
@@ -420,6 +430,41 @@ async def importiere(
 # --------------------------------------------------------------------------
 # Auswertung
 # --------------------------------------------------------------------------
+
+
+async def _bot_spitzen_holen(quelle, property_url: str, von: date, bis: date) -> List:
+    """Tageswerte des Monats auf Bot-Klickspitzen pruefen (erst ab 31.10.2026 noetig).
+
+    Ein Fehler hier darf den Monat nicht verhindern: dann eben ohne Kennzeichnung.
+    """
+    if bis < klick_spitzen.SPITZEN_AB:
+        return []
+    try:
+        tage = await quelle.pull_range(property_url, von, bis, ["date"], 31)
+    except Exception as exc:
+        logger.warning(f"[historie] Tageswerte {von:%Y-%m} nicht lesbar: {exc}")
+        return []
+    spitzen = klick_spitzen.spitzen_finden(klick_spitzen.reihe_aus_gsc(tage or []))
+    return [s for s in spitzen if von <= s["tag"] <= bis]
+
+
+def bot_spitzen_je_monat(
+    db_pfad: str, project_id: str
+) -> Dict[str, List[Tuple[str, int]]]:
+    """{monat: [(tag, ueberschuss_klicks), ...]} aus der Historie."""
+    try:
+        with _verbinde(db_pfad) as conn:
+            rows = conn.execute(
+                f"select monat, wert, klicks from {TABELLE} where project_id = ? "
+                f"and dimension = 'bot_spitze' order by wert",
+                (project_id,),
+            ).fetchall()
+    except sqlite3.Error:
+        return {}
+    aus: Dict[str, List[Tuple[str, int]]] = {}
+    for monat, tag, klicks in rows:
+        aus.setdefault(monat, []).append((tag, int(klicks)))
+    return aus
 
 
 def monatsreihe(
@@ -616,11 +661,21 @@ def bericht_text(db_pfad: str, project_id: str, top: int = 10) -> str:
     zeilen.append("")
     zeilen.append("Monat      Klicks  Einblendungen   CTR    Position")
     zeilen.append("-" * 60)
+    spitzen = bot_spitzen_je_monat(db_pfad, project_id)
     for m in reihe:
         marke = "  (laeuft noch)" if not m.vollstaendig else ""
+        if m.monat in spitzen:
+            marke += "  *"
         zeilen.append(
             f"{m.monat}   {m.klicks:>6}   {m.impressionen:>12}  "
             f"{m.ctr:>5.1f}%  {m.position:>7.1f}{marke}"
+        )
+    for monat, tage in spitzen.items():
+        mehr = sum(k for _, k in tage)
+        liste = ", ".join(f"{t[8:10]}.{t[5:7]}." for t, _ in tage)
+        zeilen.append(
+            f"* {monat}: rund {mehr} Klicks an {liste} vermutlich Bot-Verkehr "
+            f"(Klick-Spitze bei flachen Einblendungen), kein echtes Wachstum."
         )
 
     jv = jahresvergleich(db_pfad, project_id)
@@ -741,6 +796,7 @@ def exportiere_csv(
                         "gesamt": "Gesamt",
                         "begriff": "Suchbegriff",
                         "seite": "Seite",
+                        "bot_spitze": "Bot-Klickspitze (Klicks über normal)",
                     }.get(z["dimension"], z["dimension"]),
                     z["wert"],
                     z["klicks"],

@@ -252,3 +252,38 @@ class TestCWVDelta:
         assert "Performance Score" in report.cwv_changes
         assert report.cwv_changes["Performance Score"]["delta"] == 15
         assert report.geo_score_delta == 15.0
+
+
+class TestLighthouseWechsel:
+    def test_sprung_nach_versionswechsel_ist_messaenderung(self, analyzer):
+        report = analyzer.compare(
+            current_issues=[],
+            previous_issues=[],
+            current_metrics={
+                "lighthouse_performance": 90,
+                "lighthouse_version": "13.0.0",
+            },
+            previous_metrics={
+                "lighthouse_performance": 70,
+                "lighthouse_version": "12.8.2",
+            },
+        )
+        perf = report.cwv_changes["Performance Score"]
+        assert perf["delta"] == 20
+        assert perf["messaenderung"] is True
+        assert perf["lighthouse_version"] == {"previous": "12.8.2", "current": "13.0.0"}
+
+    def test_gleiche_version_ohne_markierung(self, analyzer):
+        report = analyzer.compare(
+            current_issues=[],
+            previous_issues=[],
+            current_metrics={
+                "lighthouse_performance": 90,
+                "lighthouse_version": "13.0.0",
+            },
+            previous_metrics={
+                "lighthouse_performance": 70,
+                "lighthouse_version": "13.0.0",
+            },
+        )
+        assert "messaenderung" not in report.cwv_changes["Performance Score"]

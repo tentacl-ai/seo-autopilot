@@ -27,6 +27,7 @@ Drei Regeln, die den Bericht lesbar halten:
 from __future__ import annotations
 
 import html as html_escape
+import json
 import logging
 import sqlite3
 from dataclasses import dataclass, field
@@ -51,6 +52,7 @@ PFEILE = {
     "verbessert": "▲",
     "verschlechtert": "▼",
     "unveraendert": "→",
+    "messaenderung": "≈",
     "unbekannt": "·",
 }
 
@@ -58,6 +60,7 @@ TREND_TEXT = {
     "verbessert": "verbessert",
     "verschlechtert": "verschlechtert",
     "unveraendert": "unverändert",
+    "messaenderung": "gestiegen, aber durch neue Messung",
     "unbekannt": "keine Vergleichszahl",
 }
 
@@ -530,6 +533,19 @@ class Projektstand:
     laeufe: int = 0
     letzter_lauf: Optional[datetime] = None
     top_punkte: List[Massnahme] = field(default_factory=list)
+    # "12.8.2 → 13.0.0", wenn Google PageSpeed zwischen Vergleichslauf und
+    # aktuellem Lauf mit einer anderen Lighthouse-Version gemessen hat
+    messaenderung: str = ""
+
+    @property
+    def messaenderung_text(self) -> str:
+        if not self.messaenderung:
+            return ""
+        return (
+            f"Google misst die Ladezeit seit diesem Lauf mit einer neuen Version "
+            f"(Lighthouse {self.messaenderung}). Veränderungen der Note können "
+            "daher von der Messung kommen, nicht von der Seite."
+        )
 
     @property
     def pfeil(self) -> str:
@@ -835,6 +851,32 @@ def _leerer_stand(name: str, cfg: Dict[str, Any], hinweis: str) -> Projektstand:
     )
 
 
+def _lighthouse_version(con: sqlite3.Connection, audit_id: Any) -> Optional[str]:
+    """Lighthouse-Version eines Laufs aus analytics_data (ältere Läufe: None)."""
+    try:
+        zeile = con.execute(
+            "select analytics_data from seo_audits where id=?", (audit_id,)
+        ).fetchone()
+        daten = json.loads(zeile[0]) if zeile and zeile[0] else {}
+    except (sqlite3.Error, ValueError, TypeError):
+        return None
+    return (
+        (daten.get("lighthouse_version") or None) if isinstance(daten, dict) else None
+    )
+
+
+def _messaenderung_pruefen(con, stand: "Projektstand", aktuell, vergleich) -> None:
+    """Lighthouse-Wechsel zwischen den Läufen: Anstieg ist Messänderung, keine Verbesserung."""
+    if vergleich is None:
+        return
+    alt = _lighthouse_version(con, vergleich["id"])
+    neu = _lighthouse_version(con, aktuell["id"])
+    if alt and neu and alt != neu:
+        stand.messaenderung = f"{alt} → {neu}"
+        if stand.trend == "verbessert":
+            stand.trend = "messaenderung"
+
+
 def _baue_projektstand(
     con: sqlite3.Connection,
     name: str,
@@ -880,6 +922,7 @@ def _baue_projektstand(
             stand.trend = "verschlechtert"
         else:
             stand.trend = "unveraendert"
+    _messaenderung_pruefen(con, stand, aktuell, vergleich)
 
     massnahmen, schwer, mittel = _hole_massnahmen(con, aktuell["id"])
     stand.schwere_befunde = schwer
@@ -942,6 +985,8 @@ def als_text(bericht: Wochenbericht, kompakt: bool = False) -> str:
         else:
             note += " (kein Vergleichswert aus der Vorwoche)"
         zeilen.append(note)
+        if p.messaenderung:
+            zeilen.append(f"   Hinweis: {p.messaenderung_text}")
 
         zeilen.append(
             f"   Probleme: {p.schwere_befunde} schwer, {p.mittlere_befunde} mittel "
@@ -1156,6 +1201,10 @@ def als_html(bericht: Wochenbericht) -> str:
             f'<td class="note">{_e(_zahl(p.score))} von 100</td></tr>'
         )
         teile.append(f"<tr><th>Entwicklung</th><td>{entwicklung}</td></tr>")
+        if p.messaenderung:
+            teile.append(
+                f"<tr><th>Hinweis</th><td>{_e(p.messaenderung_text)}</td></tr>"
+            )
         teile.append(
             "<tr><th>Offene Probleme</th>"
             f"<td>{_e(p.schwere_befunde)} schwer, "

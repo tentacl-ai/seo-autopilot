@@ -676,6 +676,7 @@ class AnalyzerAgent(Agent):
                 result.metrics["pagespeed"] = [r.to_dict() for r in psi_ok]
                 result.metrics["lighthouse_performance"] = psi_ok[0].performance_score
                 result.metrics["lighthouse_seo"] = psi_ok[0].seo_score
+                result.metrics["lighthouse_version"] = psi_ok[0].lighthouse_version
                 result.metrics["lighthouse_accessibility"] = psi_ok[
                     0
                 ].accessibility_score

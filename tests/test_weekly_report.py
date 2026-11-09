@@ -550,3 +550,69 @@ def test_schreibe_html_legt_die_datei_an(umgebung, tmp_path):
     inhalt = pfad.read_text(encoding="utf-8")
     assert "SEO-Wochenbericht" in inhalt
     assert "Demo GmbH" in inhalt
+
+
+# ---------------------------------------------------------------------------
+# Lighthouse-Versionswechsel (Lernschleife KW46): Messänderung ≠ Verbesserung
+# ---------------------------------------------------------------------------
+
+
+def _lighthouse_setzen(umgebung, audit_id, version):
+    import json
+
+    con = sqlite3.connect(umgebung["db"])
+    spalten = [r[1] for r in con.execute("pragma table_info(seo_audits)")]
+    if "analytics_data" not in spalten:
+        con.execute("alter table seo_audits add column analytics_data text")
+    con.execute(
+        "update seo_audits set analytics_data=? where id=?",
+        (json.dumps({"lighthouse_version": version}), audit_id),
+    )
+    con.commit()
+    con.close()
+
+
+def test_anstieg_nach_lighthouse_wechsel_ist_messaenderung(umgebung):
+    umgebung["audit"]("alt", "demo", tage_her=9, score=60.0)
+    umgebung["audit"]("neu", "demo", tage_her=1, score=72.0)
+    _lighthouse_setzen(umgebung, "alt", "12.8.2")
+    _lighthouse_setzen(umgebung, "neu", "13.0.0")
+    bericht = _bericht(umgebung)
+    p = bericht.projekte[0]
+    assert p.trend == "messaenderung"
+    assert p.messaenderung == "12.8.2 → 13.0.0"
+    assert bericht.verbessert == []
+    text = als_text(bericht)
+    assert "Lighthouse 12.8.2 → 13.0.0" in text
+    assert (
+        "verbessert" not in text.split("\n", 3)[2]
+    )  # Gesamtzeile zählt es nicht als besser
+    assert "Lighthouse 12.8.2" in als_html(bericht)
+
+
+def test_gleiche_lighthouse_version_bleibt_verbesserung(umgebung):
+    umgebung["audit"]("alt", "demo", tage_her=9, score=60.0)
+    umgebung["audit"]("neu", "demo", tage_her=1, score=72.0)
+    _lighthouse_setzen(umgebung, "alt", "13.0.0")
+    _lighthouse_setzen(umgebung, "neu", "13.0.0")
+    p = _bericht(umgebung).projekte[0]
+    assert p.trend == "verbessert"
+    assert p.messaenderung == ""
+
+
+def test_alte_laeufe_ohne_version_aendern_nichts(umgebung):
+    umgebung["audit"]("alt", "demo", tage_her=9, score=60.0)
+    umgebung["audit"]("neu", "demo", tage_her=1, score=72.0)
+    p = _bericht(umgebung).projekte[0]
+    assert p.trend == "verbessert"
+    assert p.messaenderung == ""
+
+
+def test_abfall_nach_wechsel_bleibt_verschlechtert_mit_hinweis(umgebung):
+    umgebung["audit"]("alt", "demo", tage_her=9, score=72.0)
+    umgebung["audit"]("neu", "demo", tage_her=1, score=60.0)
+    _lighthouse_setzen(umgebung, "alt", "12.8.2")
+    _lighthouse_setzen(umgebung, "neu", "13.0.0")
+    p = _bericht(umgebung).projekte[0]
+    assert p.trend == "verschlechtert"
+    assert "13.0.0" in p.messaenderung_text

@@ -93,6 +93,11 @@ class PageSpeedResult:
     crux_ttfb_rating: Optional[str] = None
     has_field_data: bool = False
 
+    # Lighthouse-Version der Messung (API: lighthouseResult.lighthouseVersion).
+    # Ein Versionswechsel kann Laborwerte sprunghaft heben, ohne dass sich an
+    # der Seite etwas geaendert hat (Lernschleife KW46) -> mitspeichern.
+    lighthouse_version: Optional[str] = None
+
     error: Optional[str] = None
 
     def to_dict(self) -> Dict[str, Any]:
@@ -189,6 +194,7 @@ async def fetch_pagespeed(
 
         data = resp.json()
         lr = data.get("lighthouseResult", {})
+        result.lighthouse_version = lr.get("lighthouseVersion") or None
 
         # Category scores (0-100)
         categories_data = lr.get("categories", {})
