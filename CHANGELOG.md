@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [1.19.0] - 2026-10-01
 
+- Modellwahl: Content standardmäßig Sonnet; bestehende leichte Haiku-Aufgaben ohne zusätzliche gespeicherte Einmalsitzung. Veröffentlichungskontrolle weiterhin Opus.
+
 Die ersten drei Vorschlaege der Lernschleife (Go 01.10.2026), jeweils an der Quelle geprueft.
 
 ### Added - Video-Steckbrief nach Google-Doku vom 24.09.2026

@@ -40,7 +40,7 @@ class Settings(BaseSettings):
     CLAUDE_API_KEY: Optional[str] = os.getenv("CLAUDE_API_KEY") or os.getenv(
         "ANTHROPIC_API_KEY"
     )
-    CLAUDE_MODEL: str = os.getenv("CLAUDE_MODEL", "claude-opus-5")
+    CLAUDE_MODEL: str = os.getenv("CLAUDE_MODEL", "sonnet")
     GEMINI_API_KEY: Optional[str] = os.getenv("GEMINI_API_KEY")
 
     # Telegram Notifications
