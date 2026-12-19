@@ -84,6 +84,14 @@ def _nachricht(inhalt: List[Dict]) -> str:
     )
 
 
+def _als_heimat_nutzer() -> Dict:
+    """Root-Cron: Claude als claude-user starten, sonst wird ~/.claude.json root-eigen
+    und fuer claude-user unlesbar (CTO-Fall 731d9021, 02.12.2026)."""
+    if os.geteuid() != 0:
+        return {}
+    return {"user": "claude-user", "group": "claude-user", "extra_groups": []}
+
+
 def lauf(
     inhalt: List[Dict],
     system: Optional[str] = None,
@@ -130,6 +138,7 @@ def lauf(
         timeout=zeitlimit,
         cwd=HEIMAT,
         env=umfeld,
+        **_als_heimat_nutzer(),
     )
 
     ergebnis, quelle, urls = None, None, []
