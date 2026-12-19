@@ -37,7 +37,7 @@ try:
     SECRETS = Path(_einst.SECRETS_DATEI or "")
 except Exception:  # pragma: no cover - Skript laeuft auch ohne Paket
     SECRETS = Path(os.environ.get("SEO_SECRETS_DATEI", ""))
-OPENAI_MODELL = os.environ.get("KI_SICHT_OPENAI_MODELL", "gpt-5-mini")
+OPENAI_MODELL = os.environ.get("KI_SICHT_OPENAI_MODELL", "gpt-5.4-mini")
 GEMINI_MODELL = os.environ.get("KI_SICHT_GEMINI_MODELL", "gemini-flash-latest")
 CLAUDE_MODELL = os.environ.get("KI_SICHT_CLAUDE_MODELL", "claude-opus-5")
 HINWEIS = (
