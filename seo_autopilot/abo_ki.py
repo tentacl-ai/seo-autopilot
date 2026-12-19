@@ -61,7 +61,13 @@ MODELLE = {
 # Schlanker Aufruf (25.09.2026): ohne Plugins (sonst startet jeder Aufruf den
 # WhatsApp-Kanal mit), ohne MCP, ohne Nutzer-Einstellungen und ohne den
 # Claude-Code-Systemprompt. Grundlast je Aufruf sinkt von ~8-19k auf <1k Tokens.
-SCHLANK = ["--strict-mcp-config", "--setting-sources", "", "--disable-slash-commands", "--no-session-persistence"]
+SCHLANK = [
+    "--strict-mcp-config",
+    "--setting-sources",
+    "",
+    "--disable-slash-commands",
+    "--no-session-persistence",
+]
 STANDARD_SYSTEM = (
     "Du bist ein sorgfaeltiger Assistent. Beantworte die Anfrage direkt, "
     "vollstaendig und genau im verlangten Format."

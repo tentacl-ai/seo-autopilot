@@ -6,7 +6,7 @@ Verantwortlich: Robert Bückel. Prüfstand: 14.11.2026.
 
 Tentacls SEO-Operator verbindet Messdaten, Empfehlungen, kontrollierte Website-Änderungen und deren Wirkung. Kanonische Bestandsquelle: Hub `/opt/odoo/docs/seo-autopilot`, Repository `tentacl-ai/seo-autopilot`, Branch `main`. Von Robert am 14.11.2026 ausdrücklich bestätigt. Globale Regeln und `/opt/monitoring/governance/PROJECT_REGISTRY.md` gelten darüber.
 
-Neue Arbeit erfolgt isoliert unter `/home/claude-user/arbeitskopien/`, ausgehend von einem benannten Commit. Die ältere Parallelkopie `/opt/apps/seo-autopilot` ist kein Ausbauziel. Der Bestandsbaum enthält fremdes WIP und drei unveröffentlichte Commits: nicht zurücksetzen oder pauschal pushen.
+Neue Arbeit erfolgt isoliert unter `/home/claude-user/arbeitskopien/`, ausgehend von einem benannten Commit. Die ältere Parallelkopie `/opt/apps/seo-autopilot` ist kein Ausbauziel. Seit 19.12.2026 enthält `main` die früheren Pull Requests 2 bis 4, die vorher nur auf dem Hub liegenden Commits und das damalige lose WIP. Der Hub-Baum ist Laufzeit und kann davon abweichen: nicht zurücksetzen, nicht pauschal pushen; Abgleich nur mit Dateivergleich und Sicherung.
 
 Bestehende Jobs und Daten bleiben erhalten. Pulse liest `reports/pulse/` nur lesend. Ausbau im vorhandenen Python-/FastAPI-Stack. Neue Oberflächen zunächst lokal mit Beispieldaten; kein neuer Live-Dienst auf dem Hub. Veröffentlichung oder Produktivübernahme braucht einen geprüften Deployweg und Freigabe.
 
@@ -35,4 +35,4 @@ Roberts Auftrag vom 14.11.2026 umfasst Zuverlässigkeitskorrekturen, die lesende
 
 ## Offene Freigaben
 
-Öffentliche Zieladresse, Kundenzugänge, neue bezahlte Daten und Übernahme der Arbeitsplatzoberfläche bleiben offen. Das separat freigegebene Betriebspaket wurde am 14.11.2026 produktiv übernommen; Nachweise und verbleibende Störungen: `operations/SEO_UEBERNAHME_20261114.md`.
+Öffentliche Zieladresse, Kundenzugänge, neue bezahlte Daten und Übernahme der Arbeitsplatzoberfläche bleiben offen. Das separat freigegebene Betriebspaket wurde am 14.11.2026 produktiv übernommen; Nachweise, Rückweg und verbleibende Störungen: `operations/SEO_UEBERNAHME_20261114.md`.

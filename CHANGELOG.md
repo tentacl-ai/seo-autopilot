@@ -2,6 +2,15 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.20.3] - 2026-12-19
+
+- Consolidates the workspace, recurring-operation and inspection-only work with the
+  previously unpublished Search Console fixes and the model selection change.
+- Weekly report: optional bundled internal overview mail (`weekly --mail`), at most
+  once per calendar week; `lernschleife --ohne-mail` skips the separate mail. Off by default.
+- Subscription runner starts as the home user when invoked from a root cron job.
+- AI visibility test: default ChatGPT model `gpt-5.4-mini` (the previous default returns 404).
+
 ## [1.20.2] - 2026-11-14
 
 ### Added

@@ -514,12 +514,8 @@ def weekly(db, projects, tage, html_pfad, notify, mailen):
         from ..notifications.mail import merken, schon_gemeldet
 
         stand = ls.stand_laden()
-        offen = [
-            v for v in stand.get("vorschlaege", []) if v.get("status") == "offen"
-        ]
-        go_offen = [
-            v for v in stand.get("vorschlaege", []) if v.get("status") == "go"
-        ]
+        offen = [v for v in stand.get("vorschlaege", []) if v.get("status") == "offen"]
+        go_offen = [v for v in stand.get("vorschlaege", []) if v.get("status") == "go"]
         lern_text = ls.mail_text(offen, go_offen, ()) if (offen or go_offen) else ""
         lern_html = ls.mail_html(offen, go_offen, ()) if (offen or go_offen) else ""
         mail_text = text + (
@@ -537,7 +533,9 @@ def weekly(db, projects, tage, html_pfad, notify, mailen):
         kw = heute.isocalendar()[1]
         schluessel = f"interner-seo-wochenbericht-{heute:%G}-kw{kw:02d}"
         if schon_gemeldet(schluessel, mail_text):
-            click.echo("Interne Wochenmail fuer diese Kalenderwoche bereits verschickt.")
+            click.echo(
+                "Interne Wochenmail fuer diese Kalenderwoche bereits verschickt."
+            )
         else:
             ok, info = ls.mail_senden(
                 ls.empfaenger(projects),
@@ -546,7 +544,9 @@ def weekly(db, projects, tage, html_pfad, notify, mailen):
                 mail_html,
             )
             if not ok:
-                raise click.ClickException(f"Interne Wochenmail nicht verschickt: {info}")
+                raise click.ClickException(
+                    f"Interne Wochenmail nicht verschickt: {info}"
+                )
             merken(schluessel, mail_text)
             click.echo("Interne Wochenmail verschickt.")
 

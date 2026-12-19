@@ -14,7 +14,7 @@ Features:
 - Multi-tenant ready
 """
 
-__version__ = "1.20.2"
+__version__ = "1.20.3"
 __author__ = "SEO Autopilot Contributors"
 
 from .core.config import settings
