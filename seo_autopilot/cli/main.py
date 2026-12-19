@@ -359,8 +359,14 @@ def marktradar(db, sammeln, ohne_ki, tage):
     default=False,
     help="Knoepfe anlegen und Mail schicken oder nur bewerten",
 )
+@click.option(
+    "--mail/--ohne-mail",
+    "mailen",
+    default=True,
+    help="Separate Lernschleifen-Mail senden oder in den Wochenbericht buendeln",
+)
 @click.option("--erledigt", default=None, help="Vorschlag-ID nach Umsetzung abhaken")
-def lernschleife(db, projects, senden, erledigt):
+def lernschleife(db, projects, senden, mailen, erledigt):
     """Woechentlich: Neuerungen aus dem Marktbeobachter bewerten und Anpassungen
     am Autopiloten vorschlagen (Go per Knopf). Aendert nie Code.
     """
@@ -370,7 +376,7 @@ def lernschleife(db, projects, senden, erledigt):
         ok = ls.erledigt(erledigt)
         click.echo(f"{erledigt}: {'abgehakt' if ok else 'nicht gefunden'}")
         raise SystemExit(0 if ok else 1)
-    erg = ls.lauf(db, projects, senden=senden)
+    erg = ls.lauf(db, projects, senden=senden, mailen=mailen)
     click.echo(erg.als_text())
     for v in erg.neue_vorschlaege:
         click.echo(f"\n[{v['id']}] {v['titel']} ({v['bereich']}, {v['aufwand']})")
@@ -466,13 +472,19 @@ def kundenbericht(db, projects, projekt, senden, ohne_ki, ohne_knoepfe, html_pfa
     "--html", "html_pfad", default=None, help="HTML-Bericht in diese Datei schreiben"
 )
 @click.option("--notify/--no-notify", default=False, help="Bericht per Telegram senden")
-def weekly(db, projects, tage, html_pfad, notify):
+@click.option(
+    "--mail/--no-mail",
+    "mailen",
+    default=False,
+    help="Einen gebuendelten internen Wochenbericht per Mail senden",
+)
+def weekly(db, projects, tage, html_pfad, notify, mailen):
     """Wochenbericht ueber alle Projekte (verstaendliches Deutsch).
 
     Beispiel:
       seo-autopilot weekly --tage 7 --html reports/woche.html --notify
     """
-    from ..weekly_report import als_text, baue_wochenbericht, schreibe_html
+    from ..weekly_report import als_html, als_text, baue_wochenbericht, schreibe_html
 
     bericht = baue_wochenbericht(db_pfad=db, projects_pfad=projects, tage=tage)
     text = als_text(bericht)
@@ -494,6 +506,49 @@ def weekly(db, projects, tage, html_pfad, notify):
             send_plain_message(meldung)
         except Exception as exc:  # pragma: no cover - Netzwerk
             logger.warning(f"Telegram-Meldung fehlgeschlagen: {exc}")
+
+    if mailen:
+        from datetime import date
+
+        from .. import lernschleife as ls
+        from ..notifications.mail import merken, schon_gemeldet
+
+        stand = ls.stand_laden()
+        offen = [
+            v for v in stand.get("vorschlaege", []) if v.get("status") == "offen"
+        ]
+        go_offen = [
+            v for v in stand.get("vorschlaege", []) if v.get("status") == "go"
+        ]
+        lern_text = ls.mail_text(offen, go_offen, ()) if (offen or go_offen) else ""
+        lern_html = ls.mail_html(offen, go_offen, ()) if (offen or go_offen) else ""
+        mail_text = text + (
+            "\n\nLernschleife\n============\n" + lern_text if lern_text else ""
+        )
+        mail_html = als_html(bericht)
+        if lern_html:
+            mail_html = mail_html.replace(
+                "</div>\n</body>",
+                '<div class="projekt"><h2>Lernschleife</h2>'
+                + lern_html
+                + "</div></div>\n</body>",
+            )
+        heute = date.today()
+        kw = heute.isocalendar()[1]
+        schluessel = f"interner-seo-wochenbericht-{heute:%G}-kw{kw:02d}"
+        if schon_gemeldet(schluessel, mail_text):
+            click.echo("Interne Wochenmail fuer diese Kalenderwoche bereits verschickt.")
+        else:
+            ok, info = ls.mail_senden(
+                ls.empfaenger(projects),
+                f"SEO-Wochenueberblick · KW{kw:02d}",
+                mail_text,
+                mail_html,
+            )
+            if not ok:
+                raise click.ClickException(f"Interne Wochenmail nicht verschickt: {info}")
+            merken(schluessel, mail_text)
+            click.echo("Interne Wochenmail verschickt.")
 
 
 @cli.command()

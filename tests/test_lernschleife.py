@@ -153,6 +153,24 @@ def test_lauf_legt_knopf_an_und_mailt(db, ordner, tmp_path):
     assert "/freigabe/e/" in gesendet[0][2]
 
 
+def test_lauf_kann_mail_fuer_wochenbuendel_auslassen(db, ordner, tmp_path):
+    gesendet = []
+    stand = tmp_path / "s.json"
+    erg = ls.lauf(
+        db,
+        "fehlt.yaml",
+        mailen=False,
+        fragen=_ki([GUT]),
+        stand_pfad=stand,
+        ordner=ordner,
+        sender=lambda *a: gesendet.append(a) or (True, "ok"),
+        heute=date(2026, 10, 5),
+    )
+    assert gesendet == []
+    assert erg.mail == "gebuendelt im internen Wochenbericht"
+    assert ls.stand_laden(stand)["vorschlaege"][0]["status"] == "offen"
+
+
 def test_bewertete_meldungen_kommen_nicht_nochmal(db, ordner, tmp_path):
     ki = _ki([])
     kw = dict(

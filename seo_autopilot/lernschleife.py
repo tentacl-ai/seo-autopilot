@@ -505,6 +505,7 @@ def lauf(
     db_pfad: str,
     projects_pfad: str,
     senden: bool = True,
+    mailen: bool = True,
     fragen: Optional[Callable[..., str]] = None,
     stand_pfad: Path = STAND_DATEI,
     ordner: Optional[Path] = None,
@@ -543,7 +544,10 @@ def lauf(
     if neu:
         knoepfe_anlegen(neu, ordner)
     stand["vorschlaege"] += neu
-    erg.mail = _mailen(erg, erg.api_neu, empfaenger(projects_pfad), sender, heute)
+    if mailen:
+        erg.mail = _mailen(erg, erg.api_neu, empfaenger(projects_pfad), sender, heute)
+    else:
+        erg.mail = "gebuendelt im internen Wochenbericht"
     if erg.mail == "verschickt":
         stand["api_gemeldet"] = sorted(
             set(stand.get("api_gemeldet", [])) | set(erg.api_neu)
